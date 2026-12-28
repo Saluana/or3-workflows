@@ -10,6 +10,7 @@ import type {
     LLMProvider,
     ChatMessage,
 } from '../types';
+import { estimateTokenUsage } from '../compaction';
 import { DEFAULT_WORKFLOW_MODEL } from '../models';
 import { callModelForNode } from './modelGatewayCall';
 
@@ -322,6 +323,24 @@ async function executeSynthesisMode(
     });
 
     const content = response.content || '';
+    if (context.tokenCounter && context.onTokenUsage) {
+        const estimate = estimateTokenUsage({
+            model: response.actualModel ?? model,
+            messages,
+            output: content,
+            tokenCounter: context.tokenCounter,
+            compaction: context.compaction,
+        });
+        const promptTokens = response.usage?.inputTokens ?? estimate.promptTokens;
+        const completionTokens =
+            response.usage?.outputTokens ?? estimate.completionTokens;
+        context.onTokenUsage({
+            ...estimate,
+            promptTokens,
+            completionTokens,
+            totalTokens: response.usage?.totalTokens ?? promptTokens + completionTokens,
+        });
+    }
 
     const output = formatOutput(content, data.format, {
         includeMetadata: data.includeMetadata,
