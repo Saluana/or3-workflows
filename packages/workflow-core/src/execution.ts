@@ -953,10 +953,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
             // BFS execution through the graph
             const startNodeId = resumeFrom?.startNodeId ?? startNode.id;
-            const queue: string[] =
-                resumeFrom?.pendingNodes && resumeFrom.pendingNodes.length > 0
-                    ? [...resumeFrom.pendingNodes]
-                    : [startNodeId];
+            // An explicit empty queue represents a finished wave. Only legacy
+            // snapshots without a queue fall back to a single start node.
+            const queue = resumeFrom?.pendingNodes
+                ? [...resumeFrom.pendingNodes]
+                : [startNodeId];
+            if (queue.length === 0) finalNodeId ??= lastActiveNodeId;
             const rootNodeId = startNodeId;
             const executed = new Set<string>(
                 resumeFrom ? Object.keys(resumeFrom.nodeOutputs || {}) : []
