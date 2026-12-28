@@ -464,6 +464,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         | null = null;
     private modelCalls: ModelCallRecord[] = [];
     private modelCallSequence = 0;
+    private readonly inFlightModelCalls = new Set<string>();
     private activeV2Emitter:
         | ((event: WorkflowEventV2, path?: string[]) => void)
         | null = null;
@@ -579,6 +580,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         this.tokenUsageEvents = [];
         this.modelCalls = [];
         this.modelCallSequence = 0;
+        this.inFlightModelCalls.clear();
         this.stopPolicyState = createStopPolicyState();
 
         // Resolve durable run identity when a RunStore is configured (R7).
@@ -785,10 +787,13 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             ) ?? {};
 
         const assertBudget = () => {
-            const check = checkStopPolicy(
-                configuredStopPolicy,
-                this.stopPolicyState!
-            );
+            // Siblings in a concurrent wave can start before any call has
+            // recorded usage. Count their reservations against maxSteps.
+            const state = this.stopPolicyState!;
+            const check = checkStopPolicy(configuredStopPolicy, {
+                ...state,
+                steps: state.steps + this.inFlightModelCalls.size,
+            });
             if (check.exceeded) {
                 emit({
                     type: 'budget',
@@ -1797,6 +1802,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             createModelCallId: (callNodeId) =>
                 `${this.options.runId ?? context.session.id}:model:${++this.modelCallSequence}:${callNodeId}`,
             onModelCallStart: (callId, callNodeId, request) => {
+                this.inFlightModelCalls.add(callId);
                 this.modelCalls.push({
                     callId,
                     nodeId: callNodeId,
@@ -1815,6 +1821,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 );
             },
             onModelCallFinish: (callId, callNodeId, request, result) => {
+                this.inFlightModelCalls.delete(callId);
                 const record =
                     this.modelCalls.find((item) => item.callId === callId) ??
                     ({
@@ -1852,6 +1859,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 );
             },
             onModelCallError: (callId, callNodeId, request, error) => {
+                this.inFlightModelCalls.delete(callId);
                 const record =
                     this.modelCalls.find((item) => item.callId === callId) ??
                     ({
@@ -3361,8 +3369,13 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     requestedModels: [...request.models],
                     transport: 'chat',
                 });
-                const summarizationResult =
-                    await this.gateway.generate(request);
+                this.inFlightModelCalls.add(callId);
+                let summarizationResult;
+                try {
+                    summarizationResult = await this.gateway.generate(request);
+                } finally {
+                    this.inFlightModelCalls.delete(callId);
+                }
                 const record = this.modelCalls.find(
                     (item) => item.callId === callId
                 )!;
