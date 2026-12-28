@@ -2225,6 +2225,10 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             this.provider
         );
 
+        // A provider can resolve after stop() even if it received the signal.
+        // Do not publish that output or finish a cancelled terminal node.
+        if (context.signal.aborted) throw new Error('Workflow cancelled');
+
         // Handle metadata/side-effects
         if (result.metadata?.selectedRoute) {
             this.activeV2Emitter?.(
@@ -2485,6 +2489,9 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     callbacks
                 );
             } catch (error) {
+                // Cancellation must bypass retries and continue/error branches.
+                if (context.signal.aborted) throw new Error('Workflow cancelled');
+
                 // Durable HITL pause / budget stop must not be retried
                 if (isWorkflowPausedError(error)) {
                     throw error;
