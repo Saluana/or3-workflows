@@ -66,6 +66,45 @@ const hitlWorkflow: WorkflowData = {
 };
 
 describe('durable HITL checkpointing', () => {
+    it.each(['inline', 'stored'])(
+        'pauses at the next human request after using the %s response',
+        async (source) => {
+            const workflow = structuredClone(hitlWorkflow);
+            workflow.nodes.push({ ...workflow.nodes[1]!, id: 'agent-2' });
+            workflow.edges.push({ id: 'e2', source: 'agent-1', target: 'agent-2' });
+            const checkpoints = new InMemoryCheckpointAdapter();
+            const hitl = new InMemoryHITLAdapter();
+            const provider = createMockProvider();
+            const options = {
+                durableHITL: true,
+                checkpointAdapter: checkpoints,
+                hitlAdapter: hitl,
+            };
+            const paused = await new OpenRouterExecutionAdapter(provider, options).execute(
+                workflow, { text: 'hello' }, emptyCallbacks()
+            );
+            const checkpoint = await checkpoints.load(paused.checkpointId!);
+            const response = {
+                requestId: paused.hitlRequest!.id,
+                action: 'approve' as const,
+                respondedAt: new Date().toISOString(),
+            };
+            if (source === 'stored') await hitl.respond(response.requestId, response);
+
+            const resumed = await new OpenRouterExecutionAdapter(provider, {
+                ...options,
+                resumeFrom: checkpointToResumeFrom(
+                    checkpoint!, source === 'inline' ? response : undefined
+                ),
+            }).execute(workflow, { text: 'hello' }, emptyCallbacks());
+
+            expect(resumed.paused).toBe(true);
+            expect(resumed.hitlRequest?.nodeId).toBe('agent-2');
+            expect(resumed.hitlRequest?.id).not.toBe(response.requestId);
+            expect(provider.chat).toHaveBeenCalledTimes(1);
+        }
+    );
+
     it('pauses and returns checkpoint when durableHITL is enabled', async () => {
         const checkpoints = new InMemoryCheckpointAdapter();
         const hitl = new InMemoryHITLAdapter();

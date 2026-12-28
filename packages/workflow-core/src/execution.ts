@@ -2927,8 +2927,11 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             startNodeId: string;
         }
     ): Promise<HITLResponse> {
-        // Resume path: response already provided (id may differ if request was recreated)
-        const resume = this.options.resumeFrom;
+        // Only the checkpoint's node can reuse its response. Later nodes
+        // create independent requests even when they use the same mode.
+        const resume = this.options.resumeFrom?.startNodeId === request.nodeId
+            ? this.options.resumeFrom
+            : undefined;
         if (resume?.pendingHITLResponse) {
             return resume.pendingHITLResponse;
         }
