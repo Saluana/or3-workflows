@@ -38,6 +38,8 @@ function snapshotToCheckpoint(snapshot: RunSnapshot): WorkflowCheckpoint {
                   : snapshot.status === 'paused'
                     ? 'paused'
                     : 'running',
+        pendingNodes: [...snapshot.pendingNodes],
+        startNodeId: snapshot.pendingNodes[0],
         nodeOutputs: snapshot.nodeOutputs,
         executionOrder: snapshot.completedNodes,
         lastActiveNodeId:
@@ -63,7 +65,7 @@ function checkpointToSnapshot(
                     ? 'paused'
                     : 'running',
         workflowId: cp.workflowId,
-        pendingNodes: [],
+        pendingNodes: cp.pendingNodes?.slice() ?? [],
         scheduledNodes: [],
         completedNodes: [...cp.executionOrder],
         nodeOutputs: { ...cp.nodeOutputs },

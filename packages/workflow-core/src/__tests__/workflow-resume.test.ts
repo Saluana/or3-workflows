@@ -3,6 +3,7 @@ import {
     buildWaveSnapshot,
     InMemoryCheckpointAdapter,
     InMemoryRunStore,
+    CheckpointRunStoreAdapter,
     checkpointToResumeFrom,
     snapshotToResumeFrom,
     OpenRouterExecutionAdapter,
@@ -135,4 +136,20 @@ it('retries the blocked wave instead of the previous paid step after a budget pa
     expect(calls).toEqual(['test/prepare', 'test/finish']);
     expect(resumed.success).toBe(true);
     expect((await store.load('budget')).snapshot?.pendingNodes).toEqual(['finish']);
+});
+
+it('keeps pending work when a new checkpoint bridge loads a running snapshot', async () => {
+    const checkpoints = new InMemoryCheckpointAdapter();
+    const snapshot = buildWaveSnapshot({
+        runId: 'bridge', pendingNodes: ['finish'], completedNodes: ['start', 'prepare'],
+        nodeOutputs: { start: 'go', prepare: 'saved' }, transcript: [],
+    }, 0);
+    await new CheckpointRunStoreAdapter(checkpoints).saveSnapshot(snapshot, 0);
+    const calls: string[] = [];
+    const result = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        runStore: new CheckpointRunStoreAdapter(checkpoints), runId: 'bridge',
+    }).execute(chain, { text: 'go' }, callbacks);
+
+    expect(calls).toEqual(['test/finish']);
+    expect(result.output).toBe('test/finish:saved');
 });
