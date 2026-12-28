@@ -2145,6 +2145,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     this.gateway,
                     {
                         ...this.options,
+                        // The parent's pending IDs belong to a different graph.
+                        // Give the child a stable journal across parent retries.
+                        resumeFrom: undefined,
+                        runId: this.options.runStore && this.options.runId
+                            ? `${this.options.runId}:subflow:${encodeURIComponent(nodeId)}`
+                            : this.options.runId,
                         ...options,
                         // Pass subflow registry
                         subflowRegistry: this.options.subflowRegistry,
