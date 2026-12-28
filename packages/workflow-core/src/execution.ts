@@ -3174,10 +3174,6 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     queue.push(nextId);
                 }
             }
-
-            if (result.nextNodes.length === 0) {
-                break;
-            }
         }
 
         return { output, nextNodes };
