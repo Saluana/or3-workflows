@@ -1126,7 +1126,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
                 // Execute all ready nodes concurrently
                 const scheduledThisWave = [...readyNodes];
-                activeWaveNodeIds = scheduledThisWave;
+                // A pause must replay uncommitted work, including waiting joins.
+                activeWaveNodeIds = [...scheduledThisWave, ...deferredNodes];
                 const waveAbortController = new AbortController();
                 const abortWaveFromParent = () => {
                     waveAbortController.abort(
@@ -1391,16 +1392,14 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     lastActiveNodeId,
                     sessionMessages: [...sessionMessages],
                     resumeInput: finalOutput,
-                    startNodeId: lastActiveNodeId,
+                    startNodeId: activeWaveNodeIds[0],
+                    pendingNodes: [...activeWaveNodeIds],
                     pauseReason: 'budget',
                 };
                 if (this.options.checkpointAdapter) {
                     await this.options.checkpointAdapter.save(budgetCheckpoint);
                 }
-                await persistRunStatus(
-                    'paused',
-                    lastActiveNodeId ? [lastActiveNodeId] : []
-                );
+                await persistRunStatus('paused', activeWaveNodeIds);
                 const budgetResult = this.buildExecutionResult(
                     false,
                     finalOutput,

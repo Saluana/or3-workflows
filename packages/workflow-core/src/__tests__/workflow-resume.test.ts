@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
     buildWaveSnapshot,
     InMemoryCheckpointAdapter,
+    InMemoryRunStore,
     checkpointToResumeFrom,
     snapshotToResumeFrom,
     OpenRouterExecutionAdapter,
@@ -112,4 +113,26 @@ it('resumes both pending branches without repeating a completed producer', async
 
     expect(calls).toEqual(['test/finish', 'test/other']);
     expect(resumed.executionOrder).toEqual(['start', 'prepare', 'finish', 'other']);
+});
+
+it('retries the blocked wave instead of the previous paid step after a budget pause', async () => {
+    const checkpoints = new InMemoryCheckpointAdapter();
+    const store = new InMemoryRunStore();
+    const calls: string[] = [];
+    const paused = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        stopPolicy: { maxSteps: 1 },
+        checkpointAdapter: checkpoints,
+        runStore: store, runId: 'budget',
+    }).execute(chain, { text: 'go' }, callbacks);
+
+    expect(paused.pause?.type).toBe('budget');
+    const checkpoint = await checkpoints.load(paused.checkpointId!);
+    const resumed = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        resumeFrom: checkpointToResumeFrom(checkpoint!),
+        stopPolicy: { maxSteps: 1 },
+    }).execute(chain, { text: 'go' }, callbacks);
+
+    expect(calls).toEqual(['test/prepare', 'test/finish']);
+    expect(resumed.success).toBe(true);
+    expect((await store.load('budget')).snapshot?.pendingNodes).toEqual(['finish']);
 });
