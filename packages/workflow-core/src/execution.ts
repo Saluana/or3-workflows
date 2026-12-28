@@ -3108,6 +3108,15 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             this.options.maxIterations ??
             graph.nodeMap.size * MAX_ITERATIONS_MULTIPLIER;
 
+        // Skipped paths satisfy join dependencies, but cannot schedule work.
+        // A join already queued by a live path must remain runnable.
+        const skip = (id: string): void => {
+            if (executed.has(id) || queue.includes(id)) return;
+            if (graph.parents[id]?.some((parent) => !executed.has(parent))) return;
+            executed.add(id);
+            for (const child of graph.children[id] ?? []) skip(child.nodeId);
+        };
+
         while (queue.length > 0) {
             // An uneven branch can place its join ahead of a prerequisite.
             // Only try dependency recovery when no queued node can run.
@@ -3177,6 +3186,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             for (const nextId of result.nextNodes) {
                 if (!executed.has(nextId) && !queue.includes(nextId)) {
                     queue.push(nextId);
+                }
+            }
+
+            if (graph.nodeMap.get(currentId)?.type !== 'whileLoop') {
+                for (const child of graph.children[currentId] ?? []) {
+                    if (!nextNodes.includes(child.nodeId)) skip(child.nodeId);
                 }
             }
         }

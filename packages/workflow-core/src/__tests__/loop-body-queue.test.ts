@@ -71,3 +71,23 @@ it('waits for a queued prerequisite of an uneven loop body join', async () => {
     );
     expect(calls).toEqual(['test/body', 'test/a', 'test/b', 'test/c', 'test/join']);
 });
+
+it('does not run a discarded route as a missing join prerequisite', async () => {
+    const calls = await runBody(
+        [
+            {
+                id: 'body', type: 'router', position,
+                data: {
+                    label: 'Route', model: 'test/router',
+                    routes: [{ id: 'left', label: 'Left' }, { id: 'right', label: 'Right' }],
+                },
+            },
+            agent('a'), agent('b'), agent('join'),
+        ],
+        [
+            edge('body', 'a', 'left'), edge('body', 'b', 'right'),
+            edge('a', 'join'), edge('b', 'join'),
+        ]
+    );
+    expect(calls).toEqual(['test/router', 'test/a', 'test/join']);
+});
