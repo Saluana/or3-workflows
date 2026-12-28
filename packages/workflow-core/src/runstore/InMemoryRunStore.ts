@@ -73,7 +73,7 @@ export class InMemoryRunStore implements RunStore {
                 state.nextSequence
             );
         }
-        state.snapshot = { ...snapshot };
+        state.snapshot = structuredClone(snapshot);
     }
 
     async load(
@@ -85,7 +85,7 @@ export class InMemoryRunStore implements RunStore {
         const from = state.snapshot?.lastSequence ?? -1;
         const events = state.events.filter((e) => e.sequence > from);
         return {
-            snapshot: state.snapshot ? { ...state.snapshot } : undefined,
+            snapshot: state.snapshot ? structuredClone(state.snapshot) : undefined,
             events,
         };
     }
