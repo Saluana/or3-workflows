@@ -230,8 +230,8 @@ Respond with only "continue" or "done".`;
                 }
 
                 const decision = result.content?.trim().toLowerCase() || '';
-                if (decision.includes('continue')) return true;
-                if (decision.includes('done')) return false;
+                if (decision === 'continue') return true;
+                if (decision === 'done') return false;
                 throw new Error(
                     'While loop condition did not return "continue" or "done"'
                 );
