@@ -60,6 +60,45 @@ const workflow: WorkflowData = {
 };
 
 describe('OpenRouterExecutionAdapter + ModelGateway', () => {
+    it.each([
+        ['none', 'unable to decide', true, false],
+        ['error', '', false, false],
+        ['first', 'unknown', true, true],
+        ['none', '1', true, true],
+    ] as const)(
+        'honors router fallback %s for text reply "%s"',
+        async (fallbackBehavior, content, success, routed) => {
+            const graph = structuredClone(workflow);
+            graph.nodes.push({
+                id: 'router',
+                type: 'router',
+                position: { x: 100, y: 0 },
+                data: {
+                    label: 'Router',
+                    model: 'test/model',
+                    routes: [{ id: 'go', label: 'Go' }],
+                    fallbackBehavior,
+                },
+            });
+            graph.edges = [
+                { id: 'in', source: 'start', target: 'router' },
+                { id: 'out', source: 'router', sourceHandle: 'go', target: 'agent' },
+            ];
+            const provider = mockProvider();
+            vi.spyOn(provider, 'chat').mockResolvedValueOnce({
+                content,
+                finishReason: 'stop',
+            });
+            const result = await new OpenRouterExecutionAdapter(provider).execute(
+                graph, { text: 'hello' }, callbacks()
+            );
+
+            expect(result.success).toBe(success);
+            expect(result.executionOrder?.includes('agent')).toBe(routed);
+            if (!success) expect(result.error?.message).toContain('failed to select');
+        }
+    );
+
     it('accepts a ModelGateway and exposes it via getGateway()', () => {
         const gateway = new LegacyLLMProviderGateway(mockProvider());
         const adapter = new OpenRouterExecutionAdapter(gateway);
