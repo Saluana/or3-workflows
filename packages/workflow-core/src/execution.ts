@@ -959,7 +959,9 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 ? [...resumeFrom.pendingNodes]
                 : [startNodeId];
             if (queue.length === 0) finalNodeId ??= lastActiveNodeId;
-            const rootNodeId = startNodeId;
+            // For a restored multi-node wave the first item may be a deferred
+            // join. Only a single explicit restart target may bypass parents.
+            const rootNodeId = queue.length === 1 ? startNodeId : startNode.id;
             const executed = new Set<string>(
                 resumeFrom ? Object.keys(resumeFrom.nodeOutputs || {}) : []
             );

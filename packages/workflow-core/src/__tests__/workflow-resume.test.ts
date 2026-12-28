@@ -61,3 +61,30 @@ it('preserves the final result when a snapshot has no pending work', async () =>
     expect(result.executionOrder).toEqual(snapshot.completedNodes);
     expect(calls).toEqual([]);
 });
+
+it('waits for dependencies when a restored queue begins with a deferred join', async () => {
+    const workflow: WorkflowData = {
+        ...chain,
+        nodes: [...chain.nodes, agent('side'), agent('late')],
+        edges: [
+            ...chain.edges,
+            { id: 'branch', source: 'start', target: 'side' },
+            { id: 'slow', source: 'side', target: 'late' },
+            { id: 'join', source: 'late', target: 'finish' },
+        ],
+    };
+    const snapshot = buildWaveSnapshot({
+        runId: 'uneven',
+        pendingNodes: ['finish', 'late'],
+        completedNodes: ['start', 'prepare', 'side'],
+        nodeOutputs: { start: 'go', prepare: 'draft', side: 'extra' },
+        transcript: [],
+    }, 2);
+    const calls: string[] = [];
+    const result = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        resumeFrom: snapshotToResumeFrom(snapshot),
+    }).execute(workflow, { text: 'go' }, callbacks);
+
+    expect(calls).toEqual(['test/late', 'test/finish']);
+    expect(result.output).toBe('test/finish:draft\n\ntest/late:extra');
+});
