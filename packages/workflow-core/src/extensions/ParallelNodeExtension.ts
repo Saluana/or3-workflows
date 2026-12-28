@@ -12,6 +12,7 @@ import type {
     ValidationWarning,
 } from '../types';
 import { estimateTokenUsage } from '../compaction';
+import { isBudgetExceededError } from '../stopPolicy';
 import {
     buildUserContentWithAttachments,
 } from './shared';
@@ -377,6 +378,8 @@ export const ParallelNodeExtension: NodeExtension = {
             if (result.status === 'fulfilled') {
                 outputs[result.branchId] = result.value.output;
             } else {
+                // A run-wide stop must reach the adapter's pause handler.
+                if (isBudgetExceededError(result.reason)) throw result.reason;
                 errors.push(
                     `${result.label}: ${
                         result.reason instanceof Error
