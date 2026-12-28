@@ -2034,11 +2034,9 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             getOutgoingEdges: (id: string, sourceHandle?: string) => {
                 const outgoing = edges.filter((e) => e.source === id);
                 if (sourceHandle) {
-                    // If looking for a specific handle, match edges with that handle
-                    // OR edges without a handle (which are considered default/output)
+                    // Unlabelled edges belong only to the default output.
                     return outgoing.filter(
-                        (e) =>
-                            e.sourceHandle === sourceHandle || !e.sourceHandle
+                        (e) => (e.sourceHandle || 'output') === sourceHandle
                     );
                 }
                 return outgoing;
