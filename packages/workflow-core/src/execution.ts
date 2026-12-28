@@ -967,7 +967,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     executed.delete(id);
                 }
             }
-            const skipped = new Set<string>();
+            const selected = new Set(queue);
             // Per-node execution counter to prevent infinite loops
             const nodeExecutionCount = new Map<string, number>();
             const maxNodeExecutions = this.options.maxNodeExecutions ?? 100;
@@ -979,7 +979,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
             // Helper to propagate skip status
             const propagateSkip = (nodeId: string): void => {
-                if (executed.has(nodeId)) return;
+                if (executed.has(nodeId) || selected.has(nodeId)) return;
 
                 // Check if all parents are resolved (executed or skipped)
                 const parentIds = graph.parents[nodeId];
@@ -994,7 +994,6 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
                 if (allParentsResolved) {
                     executed.add(nodeId);
-                    skipped.add(nodeId);
 
                     // Propagate to children
                     const children = graph.children[nodeId];
@@ -1186,6 +1185,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     if (result.status === 'rejected') throw result.reason;
                     return result.value;
                 });
+
+                // A join stays live if any parent selected it. Record the whole
+                // wave first so skip propagation is independent of parent order.
+                for (const { result } of results) {
+                    for (const id of result.nextNodes) selected.add(id);
+                }
 
                 // Process results in readyNodes order (deterministic)
                 for (const { nodeId, result } of results) {

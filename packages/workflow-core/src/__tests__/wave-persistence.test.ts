@@ -127,6 +127,37 @@ function threeWayJoinWorkflow(): WorkflowData {
 }
 
 describe('wave-boundary RunStore persistence (R7.AC1, R7.AC2)', () => {
+    it.each([false, true])(
+        'keeps a selected join when another path skips it (reversed = %s)',
+        async (reversed) => {
+            const workflow = diamondWorkflow();
+            // A reaches merge normally. B only reaches it via its error handler.
+            workflow.nodes.push({
+                id: 'handler', type: 'agent', position: { x: 0, y: 0 },
+                data: { label: 'Handler', model: 'test/model', prompt: 'recover' },
+            });
+            workflow.edges = workflow.edges.filter((edge) => edge.id !== 'e4');
+            workflow.edges.push(
+                { id: 'error', source: 'b', sourceHandle: 'error', target: 'handler' },
+                { id: 'recover', source: 'handler', target: 'merge' }
+            );
+            if (reversed) workflow.edges.reverse();
+
+            const provider: LLMProvider = {
+                chat: async () => ({ content: 'ok', finishReason: 'stop' }),
+                getModelCapabilities: async () => null,
+            };
+            const result = await new OpenRouterExecutionAdapter(provider).execute(
+                workflow, { text: 'go' }, silentCallbacks()
+            );
+
+            expect(result.success, result.error?.message).toBe(true);
+            expect(result.executionOrder).not.toContain('handler');
+            expect(result.executionOrder.filter((id) => id === 'merge')).toHaveLength(1);
+            expect(result.finalNodeId).toBe('merge');
+        }
+    );
+
     it('fans out three agents concurrently and runs their join without a Parallel node', async () => {
         const finished: string[] = [];
         let writersInFlight = 0;
