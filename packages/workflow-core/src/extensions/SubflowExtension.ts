@@ -212,6 +212,14 @@ export const SubflowExtension: NodeExtension = {
                 subflowOptions
             );
 
+            // The adapter resolves failed runs with an ExecutionResult.
+            // Send terminal failures through the same path as thrown errors.
+            if (!subflowResult.success && !subflowResult.paused) {
+                throw subflowResult.error ?? new Error(
+                    `Subflow "${data.subflowId}" failed`
+                );
+            }
+
             const output = subflowResult.output ?? '';
             const outgoingEdges = context.getOutgoingEdges(node.id, 'output');
 
@@ -222,20 +230,10 @@ export const SubflowExtension: NodeExtension = {
         } catch (error) {
             const message =
                 error instanceof Error ? error.message : String(error);
-            const errorEdges = context.getOutgoingEdges(node.id, 'error');
+            const errorEdges = context
+                .getOutgoingEdges(node.id, 'error')
+                .filter((edge) => edge.sourceHandle === 'error');
             if (errorEdges.length > 0) {
-                // If error output is connected, route there but return empty output
-                // Wait, if I throw, the adapter catches it.
-                // But if I want to route to 'error' handle, I should return nextNodes.
-                // BUT `execute` signature usually throws on critical failure.
-                // However, `executeNodeInternal` usually catches errors.
-                // If I return here, it is considered success?
-                // No, I should rethrow or let adapter handle it.
-                // But wait, the original logic routed to error handle if available.
-                // "return { output: ..., success: false }"
-                // My new signature just returns output/nextNodes.
-                // So I should return the error path.
-
                 return {
                     output: `Subflow error: ${message}`,
                     nextNodes: errorEdges.map((e) => e.target),
