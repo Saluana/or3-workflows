@@ -236,8 +236,10 @@ Respond with only "continue" or "done".`;
                     'While loop condition did not return "continue" or "done"'
                 );
             }
-            // No evaluator specified and no custom evaluator
-            return true;
+            // A missing named evaluator must not turn this into a fixed loop.
+            throw new Error(
+                `Invalid while loop configuration: evaluator "${data.customEvaluator}" is not registered`
+            );
         };
 
         // Check condition BEFORE first iteration (proper while-loop semantics)
