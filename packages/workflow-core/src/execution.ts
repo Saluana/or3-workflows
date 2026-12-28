@@ -1247,6 +1247,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                         sessionId: context.session.id,
                         createdAt: Date.now(),
                         status: 'running',
+                        nodeValues: { ...nodeValues },
                         nodeOutputs: { ...nodeOutputs },
                         executionOrder: [...executionOrder],
                         lastActiveNodeId,
@@ -1387,6 +1388,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     sessionId: this.options.sessionId || 'anonymous',
                     createdAt: Date.now(),
                     status: 'paused',
+                    nodeValues: { ...nodeValues },
                     nodeOutputs: { ...nodeOutputs },
                     executionOrder: [...executionOrder],
                     lastActiveNodeId,
@@ -2690,6 +2692,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         };
 
         const hitlSnapshot = () => ({
+            nodeValues: { ...context.values },
             nodeOutputs: { ...context.outputs },
             executionOrder: [...context.nodeChain],
             lastActiveNodeId: node.id,
@@ -2918,6 +2921,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         request: HITLRequest,
         config: HITLConfig,
         snapshot: {
+            nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
             lastActiveNodeId?: string;
@@ -3053,6 +3057,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
     private async persistHITLCheckpoint(
         request: HITLRequest,
         snapshot: {
+            nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
             lastActiveNodeId?: string;
@@ -3071,6 +3076,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             createdAt: Date.now(),
             status: 'paused',
             nodeOutputs: { ...snapshot.nodeOutputs },
+            nodeValues: { ...snapshot.nodeValues },
             executionOrder: [...snapshot.executionOrder],
             lastActiveNodeId: snapshot.lastActiveNodeId,
             sessionMessages: [...snapshot.sessionMessages],

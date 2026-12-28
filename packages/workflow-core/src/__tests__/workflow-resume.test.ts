@@ -10,6 +10,7 @@ import {
     type ExecutionCallbacks,
     type LLMProvider,
     type WorkflowData,
+    type SchemaValidationNodeData,
 } from '../index';
 
 const callbacks: ExecutionCallbacks = {
@@ -152,4 +153,41 @@ it('keeps pending work when a new checkpoint bridge loads a running snapshot', a
 
     expect(calls).toEqual(['test/finish']);
     expect(result.output).toBe('test/finish:saved');
+});
+
+it('retains typed strings across automatic checkpoint resume', async () => {
+    const nodes = ['source', 'target'].map((id) => {
+        const data: SchemaValidationNodeData = {
+            label: id,
+            spec: {
+                schemaId: id, schemaVersion: 1,
+                jsonSchema: { type: 'string' }, strict: true,
+            },
+        };
+        return { id, type: 'schemaValidation', position, data };
+    });
+    const workflow: WorkflowData = {
+        meta: chain.meta,
+        nodes: [start, ...nodes],
+        edges: [
+            { id: 'input', source: 'start', target: 'source' },
+            { id: 'output', source: 'source', target: 'target' },
+        ],
+    };
+    const checkpoints = new InMemoryCheckpointAdapter();
+    const first = new OpenRouterExecutionAdapter(recordingProvider([]), {
+        autoCheckpoint: true, checkpointAdapter: checkpoints, maxRetries: 0,
+    });
+    const input = { text: '"sample"' };
+    const original = await first.execute(workflow, input, callbacks);
+    expect(original.output).toBe('sample');
+    const checkpoint = (await checkpoints.list()).find(
+        (item) => item.lastActiveNodeId === 'source'
+    )!;
+    const resumed = await new OpenRouterExecutionAdapter(recordingProvider([]), {
+        resumeFrom: checkpointToResumeFrom(checkpoint), maxRetries: 0,
+    }).execute(workflow, input, callbacks);
+
+    expect(resumed.success, resumed.error?.message).toBe(true);
+    expect(resumed.output).toBe(original.output);
 });
