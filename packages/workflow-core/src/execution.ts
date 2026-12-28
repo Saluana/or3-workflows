@@ -2774,14 +2774,19 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             }
 
             case 'review': {
-                // Execute first, then pause for review
-                const result = await this.executeNodeInternal(
-                    node.id,
-                    context,
-                    graph,
-                    edges,
-                    callbacks
-                );
+                // A durable review has already run the model. Resume the exact
+                // output and route the reviewer saw instead of generating again.
+                const resume = this.options.resumeFrom;
+                const result =
+                    resume?.startNodeId === node.id && resume.pendingReview &&
+                    resume.nodeOutputs[node.id] !== undefined
+                        ? {
+                              ...resume.pendingReview,
+                              output: resume.nodeOutputs[node.id]!,
+                          }
+                        : await this.executeNodeInternal(
+                              node.id, context, graph, edges, callbacks
+                          );
 
                 const request = this.createHITLRequest(
                     node,
@@ -2790,11 +2795,16 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     workflowName,
                     result.output
                 );
-                const response = await this.waitForHITL(
-                    request,
-                    hitlConfig,
-                    hitlSnapshot()
-                );
+                const snapshot = hitlSnapshot();
+                const response = await this.waitForHITL(request, hitlConfig, {
+                    ...snapshot,
+                    // The wave commits this node once the review is resolved.
+                    executionOrder: snapshot.executionOrder.filter((id) => id !== node.id),
+                    pendingReview: {
+                        nextNodes: [...result.nextNodes],
+                        value: result.value,
+                    },
+                });
 
                 if (response.action === 'reject') {
                     // Route to rejection branch or re-execute
@@ -2921,6 +2931,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         request: HITLRequest,
         config: HITLConfig,
         snapshot: {
+            pendingReview?: WorkflowCheckpoint['pendingReview'];
             nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
@@ -3057,6 +3068,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
     private async persistHITLCheckpoint(
         request: HITLRequest,
         snapshot: {
+            pendingReview?: WorkflowCheckpoint['pendingReview'];
             nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
@@ -3084,6 +3096,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             startNodeId: snapshot.startNodeId,
             pauseReason: 'hitl',
             pendingHITLRequestId: request.id,
+            pendingReview: snapshot.pendingReview,
             hitlMode: request.mode,
             hitlNodeId: request.nodeId,
         };

@@ -44,6 +44,8 @@ export interface WorkflowCheckpoint {
     pauseReason?: 'hitl' | 'manual' | 'budget';
     /** Pending HITL request id (when pauseReason === 'hitl') */
     pendingHITLRequestId?: string;
+    /** Preserve the selected route and typed result for a paused review. */
+    pendingReview?: ResumeFromOptions['pendingReview'];
     /** HITL mode at pause */
     hitlMode?: HITLMode;
     /** Node awaiting HITL */
@@ -151,6 +153,7 @@ export function checkpointToResumeFrom(
         resumeInput: checkpoint.resumeInput,
         pendingHITLRequestId: checkpoint.pendingHITLRequestId,
         pendingHITLResponse: hitlResponse,
+        pendingReview: checkpoint.pendingReview,
     };
 }
 

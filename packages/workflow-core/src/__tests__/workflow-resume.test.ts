@@ -191,3 +191,32 @@ it('retains typed strings across automatic checkpoint resume', async () => {
     expect(resumed.success, resumed.error?.message).toBe(true);
     expect(resumed.output).toBe(original.output);
 });
+
+it('continues from the reviewed output without regenerating it', async () => {
+    const workflow = structuredClone(chain);
+    workflow.nodes[1]!.data = {
+        ...agent('prepare').data,
+        hitl: { enabled: true, mode: 'review' },
+    };
+    const checkpoints = new InMemoryCheckpointAdapter();
+    const calls: string[] = [];
+    const options = { durableHITL: true, checkpointAdapter: checkpoints };
+    const paused = await new OpenRouterExecutionAdapter(
+        recordingProvider(calls), options
+    ).execute(workflow, { text: 'go' }, callbacks);
+    const checkpoint = await checkpoints.load(paused.checkpointId!);
+    const reviewed = paused.hitlRequest!.context.output;
+    expect(reviewed).toBe('test/prepare:go');
+
+    const resumed = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        ...options,
+        resumeFrom: checkpointToResumeFrom(checkpoint!, {
+            requestId: paused.hitlRequest!.id, action: 'approve',
+            respondedAt: new Date().toISOString(),
+        }),
+    }).execute(workflow, { text: 'go' }, callbacks);
+
+    expect(calls).toEqual(['test/prepare', 'test/finish']);
+    expect(resumed.output).toBe('test/finish:' + reviewed);
+    expect(resumed.executionOrder).toEqual(['start', 'prepare', 'finish']);
+});

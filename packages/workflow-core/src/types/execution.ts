@@ -900,6 +900,11 @@ export interface ResumeFromOptions {
     pendingNodes?: string[];
     /** Nested subflow path restored from a durable snapshot. */
     subflowPath?: string[];
+    /** Already-executed node awaiting review, including its chosen route. */
+    pendingReview?: {
+        nextNodes: string[];
+        value?: import('../gateway/types').JsonValue;
+    };
     /** Pending HITL request id when resuming a durable pause. */
     pendingHITLRequestId?: string;
     /** HITL response to apply on resume (skips waiting). */
