@@ -83,7 +83,11 @@ import {
     isBudgetExceededError,
     type StopPolicyState,
 } from './stopPolicy';
-import type { EdgeData, EdgeInputMapping } from './types/base';
+import {
+    isParallelNodeData,
+    type EdgeData,
+    type EdgeInputMapping,
+} from './types/base';
 import {
     createRunId,
     loadResumeSnapshot,
@@ -1200,8 +1204,20 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     executionOrder.push(nodeId);
                     lastActiveNodeId = nodeId;
 
-                    // Handle skipped nodes (children not in nextNodes) - except while loops which manage their own control flow
+                    // Keep each branch available to downstream nodes after resume.
                     const currentNode = graph.nodeMap.get(nodeId);
+                    if (
+                        currentNode?.type === 'parallel' &&
+                        isParallelNodeData(currentNode.data)
+                    ) {
+                        for (const branch of currentNode.data.branches) {
+                            const key = `${nodeId}:${branch.id}`;
+                            const output = context.outputs[key];
+                            if (output !== undefined) nodeOutputs[key] = output;
+                        }
+                    }
+
+                    // Handle skipped nodes (children not in nextNodes) - except while loops which manage their own control flow
                     if (currentNode?.type !== 'whileLoop') {
                         const allChildren = graph.children[nodeId];
                         if (allChildren) {
@@ -2309,7 +2325,16 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
         const contributions: Contribution[] = [];
         for (const edge of inbound) {
-            const output = context.outputs[edge.source];
+            const source = graph.nodeMap.get(edge.source);
+            // Older snapshots have only the aggregate node output.
+            const branchOutput =
+                source?.type === 'parallel' &&
+                isParallelNodeData(source.data) &&
+                source.data.mergeEnabled === false &&
+                edge.sourceHandle
+                    ? context.outputs[`${edge.source}:${edge.sourceHandle}`]
+                    : undefined;
+            const output = branchOutput ?? context.outputs[edge.source];
             if (typeof output !== 'string') continue;
             const edgeData = edge.data as EdgeData | undefined;
             contributions.push({
