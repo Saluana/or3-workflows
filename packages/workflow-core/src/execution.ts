@@ -3109,7 +3109,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             graph.nodeMap.size * MAX_ITERATIONS_MULTIPLIER;
 
         while (queue.length > 0) {
-            const currentId = queue.shift()!;
+            // An uneven branch can place its join ahead of a prerequisite.
+            // Only try dependency recovery when no queued node can run.
+            const ready = queue.findIndex((id) =>
+                (graph.parents[id] ?? []).every((parent) => executed.has(parent))
+            );
+            const currentId = queue.splice(Math.max(0, ready), 1)[0]!;
 
             // Check for cancellation
             if (this.abortController?.signal.aborted) {
@@ -3170,7 +3175,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             nextNodes = result.nextNodes;
 
             for (const nextId of result.nextNodes) {
-                if (!executed.has(nextId)) {
+                if (!executed.has(nextId) && !queue.includes(nextId)) {
                     queue.push(nextId);
                 }
             }

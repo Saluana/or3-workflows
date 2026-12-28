@@ -60,3 +60,14 @@ it('finishes each scheduled leaf of a loop body', async () => {
     );
     expect(calls).toEqual(['test/body', 'test/a', 'test/b']);
 });
+
+it('waits for a queued prerequisite of an uneven loop body join', async () => {
+    const calls = await runBody(
+        [agent('body'), agent('a'), agent('b'), agent('c'), agent('join')],
+        [
+            edge('body', 'a'), edge('body', 'b'), edge('a', 'join'),
+            edge('b', 'c'), edge('c', 'join'),
+        ]
+    );
+    expect(calls).toEqual(['test/body', 'test/a', 'test/b', 'test/c', 'test/join']);
+});
