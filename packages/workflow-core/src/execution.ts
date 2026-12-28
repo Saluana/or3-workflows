@@ -449,6 +449,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
      */
     private gateway: ModelGateway;
     private options: ExecutionOptions;
+    private readonly configuredRunId?: string;
     private abortController: AbortController | null = null;
     private running = false;
     private memory: MemoryAdapter;
@@ -512,6 +513,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             );
         }
 
+        this.configuredRunId = options.runId;
         this.options = {
             defaultModel: DEFAULT_MODEL,
             maxRetries: DEFAULT_MAX_RETRIES,
@@ -583,10 +585,11 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
         // Resolve durable run identity when a RunStore is configured (R7).
         const runStore = this.options.runStore;
+        // An ID generated for the previous execution is not a caller-supplied
+        // resume ID. Keep explicit IDs stable and isolate independent runs.
         const runId =
-            this.options.runId ??
-            (runStore ? createRunId() : undefined);
-        if (runStore && runId && !this.options.runId) {
+            this.configuredRunId ?? (runStore ? createRunId() : undefined);
+        if (runId !== this.options.runId) {
             this.options = { ...this.options, runId };
         }
         const eventRunId =
