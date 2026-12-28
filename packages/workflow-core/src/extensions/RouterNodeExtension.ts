@@ -351,7 +351,7 @@ ${customInstructions ? `\n## Routing Rules\n\n${customInstructions}` : ''}
                 }
             }
         } else {
-            const content = result.content?.trim() || '1';
+            const content = result.content?.trim() ?? '';
             if (debug) {
                 console.log(
                     '[Router] No tool call, falling back to text:',
@@ -360,7 +360,7 @@ ${customInstructions ? `\n## Routing Rules\n\n${customInstructions}` : ''}
             }
             // Extract number from response
             const match = content.match(/\d+/);
-            const choiceIndex = match ? parseInt(match[0], 10) - 1 : 0;
+            const choiceIndex = match ? parseInt(match[0], 10) - 1 : -1;
 
             if (choiceIndex >= 0 && choiceIndex < routeOptions.length) {
                 selectedRouteId = routeOptions[choiceIndex]!.id;
