@@ -1700,7 +1700,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         context: InternalExecutionContext,
         graph: WorkflowGraph,
         edges: WorkflowEdge[],
-        callbacks: ExecutionCallbacks
+        callbacks: ExecutionCallbacks,
+        inputOverride?: string
     ): Promise<{ output: string; nextNodes: string[]; value?: import('./gateway/types').JsonValue }> {
         const node = graph.nodeMap.get(nodeId);
         if (!node) return { output: '', nextNodes: [] };
@@ -1768,8 +1769,10 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         // Resolve input from parent outputs (not shared mutable currentInput)
         // so concurrent DAG waves don't race on a single field.
         const executionContext: ExecutionContext = {
-            input: this.resolveNodeInput(nodeId, context, graph),
-            value: this.resolveNodeValue(nodeId, context, graph),
+            input: inputOverride ?? this.resolveNodeInput(nodeId, context, graph),
+            value: inputOverride === undefined
+                ? this.resolveNodeValue(nodeId, context, graph)
+                : undefined,
             history: historyMessages,
             memory: this.memory,
             attachments: context.attachments,
@@ -2645,7 +2648,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             );
         }
 
-        const workflowName = context.session.id || 'Workflow';
+        // Capture the actual inbound data before review executes the node.
+        const nodeInput = this.resolveNodeInput(node.id, context, graph);
         const childEdges = graph.children[node.id];
 
         // Get only default output handles (exclude error/rejected for skip routing)
@@ -2675,25 +2679,28 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         const handleSkip = (): { output: string; nextNodes: string[] } => {
             callbacks.onNodeFinish(node.id, 'HITL: Skipped', meta);
             return {
-                output: context.currentInput,
+                output: nodeInput,
                 nextNodes: defaultChildNodeIds,
             };
         };
 
-        // Helper to update context with response data
-        const updateContextWithData = (data: unknown): void => {
-            if (data) {
-                context.currentInput =
-                    typeof data === 'string' ? data : JSON.stringify(data);
-            }
-        };
+        // Pass edits only to this node, without mutating a sibling's input.
+        const executeWithResponse = (data: HITLResponse['data']) =>
+            this.executeNodeInternal(
+                node.id,
+                context,
+                graph,
+                edges,
+                callbacks,
+                typeof data === 'string' ? data : JSON.stringify(data)
+            );
 
         const hitlSnapshot = () => ({
             nodeOutputs: { ...context.outputs },
             executionOrder: [...context.nodeChain],
             lastActiveNodeId: node.id,
             sessionMessages: [...context.session.messages],
-            resumeInput: context.currentInput,
+            resumeInput: nodeInput,
             workflowId: context.workflowName,
             sessionId: context.session.id,
             startNodeId: node.id,
@@ -2706,7 +2713,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     node,
                     hitlConfig,
                     context,
-                    workflowName,
+                    nodeInput,
                     undefined
                 );
                 const response = await this.waitForHITL(
@@ -2723,15 +2730,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     return handleSkip();
                 }
 
-                // Approved - execute with possibly modified input
-                updateContextWithData(response.data);
-                return this.executeNodeInternal(
-                    node.id,
-                    context,
-                    graph,
-                    edges,
-                    callbacks
-                );
+                return executeWithResponse(response.data);
             }
 
             case 'input': {
@@ -2740,7 +2739,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     node,
                     hitlConfig,
                     context,
-                    workflowName,
+                    nodeInput,
                     undefined
                 );
                 const response = await this.waitForHITL(
@@ -2757,16 +2756,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     return handleReject();
                 }
 
-                // Use human input as node input
-                updateContextWithData(response.data);
-
-                return this.executeNodeInternal(
-                    node.id,
-                    context,
-                    graph,
-                    edges,
-                    callbacks
-                );
+                return executeWithResponse(response.data);
             }
 
             case 'review': {
@@ -2783,7 +2773,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     node,
                     hitlConfig,
                     context,
-                    workflowName,
+                    nodeInput,
                     result.output
                 );
                 const response = await this.waitForHITL(
@@ -2850,7 +2840,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         node: WorkflowNode,
         config: HITLConfig,
         context: InternalExecutionContext,
-        workflowName: string,
+        nodeInput: string,
         output?: string
     ): HITLRequest {
         const now = new Date();
@@ -2867,9 +2857,9 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 config.prompt ||
                 this.getDefaultHITLPrompt(config.mode, nodeLabel),
             context: {
-                input: context.currentInput,
+                input: nodeInput,
                 output,
-                workflowName,
+                workflowName: context.workflowName,
                 sessionId: context.session.id,
             },
             options:
