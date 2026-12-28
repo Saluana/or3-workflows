@@ -26,6 +26,8 @@ export interface WorkflowCheckpoint {
     status: 'running' | 'paused' | 'completed' | 'failed';
     /** Per-node outputs collected so far */
     nodeOutputs: Record<string, string>;
+    /** Remaining queue at a wave boundary. Absent on older checkpoints. */
+    pendingNodes?: string[];
     /** Nodes that have finished, in order */
     executionOrder: string[];
     /** Last node that produced output */
@@ -139,6 +141,7 @@ export function checkpointToResumeFrom(
             checkpoint.lastActiveNodeId ||
             '',
         nodeOutputs: { ...checkpoint.nodeOutputs },
+        pendingNodes: checkpoint.pendingNodes?.slice(),
         executionOrder: [...checkpoint.executionOrder],
         lastActiveNodeId: checkpoint.lastActiveNodeId,
         sessionMessages: [...checkpoint.sessionMessages],

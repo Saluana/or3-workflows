@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
     buildWaveSnapshot,
+    InMemoryCheckpointAdapter,
+    checkpointToResumeFrom,
     snapshotToResumeFrom,
     OpenRouterExecutionAdapter,
     type ExecutionCallbacks,
@@ -87,4 +89,27 @@ it('waits for dependencies when a restored queue begins with a deferred join', a
 
     expect(calls).toEqual(['test/late', 'test/finish']);
     expect(result.output).toBe('test/finish:draft\n\ntest/late:extra');
+});
+
+it('resumes both pending branches without repeating a completed producer', async () => {
+    const workflow: WorkflowData = {
+        ...chain,
+        nodes: [...chain.nodes, agent('other')],
+        edges: [...chain.edges, { id: 'branch', source: 'prepare', target: 'other' }],
+    };
+    const checkpoints = new InMemoryCheckpointAdapter();
+    const first = new OpenRouterExecutionAdapter(recordingProvider([]), {
+        autoCheckpoint: true, checkpointAdapter: checkpoints,
+    });
+    await first.execute(workflow, { text: 'go' }, callbacks);
+    const checkpoint = (await checkpoints.list()).find(
+        (item) => item.lastActiveNodeId === 'prepare'
+    )!;
+    const calls: string[] = [];
+    const resumed = await new OpenRouterExecutionAdapter(recordingProvider(calls), {
+        resumeFrom: checkpointToResumeFrom(checkpoint),
+    }).execute(workflow, { text: 'go' }, callbacks);
+
+    expect(calls).toEqual(['test/finish', 'test/other']);
+    expect(resumed.executionOrder).toEqual(['start', 'prepare', 'finish', 'other']);
 });

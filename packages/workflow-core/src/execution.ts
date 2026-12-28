@@ -1230,11 +1230,15 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     }
                 }
 
+                const autoCheckpoint =
+                    this.options.autoCheckpoint && this.options.checkpointAdapter;
+                const pendingUnique =
+                    autoCheckpoint || persistWaves
+                        ? [...new Set(queue.filter((id) => !executed.has(id)))]
+                        : [];
+
                 // Optional auto-checkpoint after each successful wave
-                if (
-                    this.options.autoCheckpoint &&
-                    this.options.checkpointAdapter
-                ) {
+                if (autoCheckpoint) {
                     const autoCp: WorkflowCheckpoint = {
                         id: createCheckpointId(),
                         schemaVersion: CHECKPOINT_SCHEMA_VERSION,
@@ -1247,9 +1251,10 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                         lastActiveNodeId,
                         sessionMessages: [...context.session.messages],
                         resumeInput: finalOutput,
-                        startNodeId: lastActiveNodeId,
+                        startNodeId: pendingUnique[0],
+                        pendingNodes: [...pendingUnique],
                     };
-                    await this.options.checkpointAdapter.save(autoCp);
+                    await autoCheckpoint.save(autoCp);
                     this.activeV2Emitter?.(
                         {
                             type: 'checkpoint',
@@ -1264,13 +1269,6 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 // Durable RunStore wave snapshot (R7.AC1, R7.AC2): pending,
                 // scheduled, completed, transcript, and nested path.
                 if (persistWaves && runStore && runId) {
-                    const pendingUnique: string[] = [];
-                    const pendingSeen = new Set<string>();
-                    for (const id of queue) {
-                        if (executed.has(id) || pendingSeen.has(id)) continue;
-                        pendingSeen.add(id);
-                        pendingUnique.push(id);
-                    }
                     await persistWaveBoundary(runStore, {
                         runId,
                         status: 'running',
