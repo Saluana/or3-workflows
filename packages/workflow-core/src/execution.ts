@@ -2380,7 +2380,12 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
     ): import('./gateway/types').JsonValue | undefined {
         const inbound = graph.inboundEdges[nodeId];
         if (!inbound || inbound.length !== 1) return undefined;
-        return context.values[inbound[0]!.source];
+        const edge = inbound[0]!;
+        const mode = (edge.data as EdgeData | undefined)?.inputMapping?.mode;
+        // These mappings replace the source projection. Consumers must parse
+        // the mapped input instead of preferring the original typed value.
+        if (mode === 'json' || mode === 'template') return undefined;
+        return context.values[edge.source];
     }
     private getTokenUsageSummary(): TokenUsage | undefined {
         if (this.tokenUsageEvents.length === 0) {
