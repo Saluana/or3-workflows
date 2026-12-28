@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
     OpenRouterExecutionAdapter,
+    InMemoryRunStore,
     validateToolArgs,
     stableToolCallId,
     prepareToolCalls,
@@ -95,6 +96,44 @@ const simpleWorkflow: WorkflowData = {
 };
 
 describe('toolProtocol', () => {
+    it.each([undefined, 'explicit-run'])(
+        'scopes tool receipts when reusing an adapter with runId %s',
+        async (runId) => {
+            const call = {
+                toolCalls: [
+                    { id: 'call-1', function: { name: 'read', arguments: '{}' } },
+                ],
+                finishReason: 'tool_calls',
+            };
+            const done = { content: 'done', finishReason: 'stop' };
+            const provider = createProvider([call, done, call, done]);
+            const handler = vi.fn(async () => 'fresh');
+            const tools = [{
+                type: 'function' as const,
+                function: { name: 'read', parameters: { type: 'object' as const } },
+                handler,
+            }];
+            const store = new InMemoryRunStore();
+            const ids: string[] = [];
+            const adapter = new OpenRouterExecutionAdapter(provider, {
+                runId, runStore: store, tools,
+                onEventV2: (envelope) => {
+                    if (envelope.event.type === 'run_start') ids.push(envelope.runId);
+                },
+            });
+
+            for (const text of ['first', 'second']) {
+                const result = await adapter.execute(simpleWorkflow, { text }, emptyCallbacks());
+                expect(result.success, result.error?.message).toBe(true);
+            }
+            expect(handler).toHaveBeenCalledTimes(runId ? 1 : 2);
+            expect(new Set(ids).size).toBe(runId ? 1 : 2);
+            if (!runId) {
+                expect((await store.load(ids[0]!)).snapshot?.nodeOutputs.start).toBe('first');
+            }
+        }
+    );
+
     it('validates args with Zod schema', () => {
         const schema = z.object({ city: z.string(), units: z.enum(['c', 'f']) });
         expect(
