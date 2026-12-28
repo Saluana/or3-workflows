@@ -26,6 +26,10 @@ export interface WorkflowCheckpoint {
     status: 'running' | 'paused' | 'completed' | 'failed';
     /** Per-node outputs collected so far */
     nodeOutputs: Record<string, string>;
+    /** Keep typed values alongside their legacy string projections. */
+    nodeValues?: ResumeFromOptions['nodeValues'];
+    /** Remaining queue at a wave boundary. Absent on older checkpoints. */
+    pendingNodes?: string[];
     /** Nodes that have finished, in order */
     executionOrder: string[];
     /** Last node that produced output */
@@ -40,6 +44,8 @@ export interface WorkflowCheckpoint {
     pauseReason?: 'hitl' | 'manual' | 'budget';
     /** Pending HITL request id (when pauseReason === 'hitl') */
     pendingHITLRequestId?: string;
+    /** Preserve the selected route and typed result for a paused review. */
+    pendingReview?: ResumeFromOptions['pendingReview'];
     /** HITL mode at pause */
     hitlMode?: HITLMode;
     /** Node awaiting HITL */
@@ -90,14 +96,12 @@ export class InMemoryCheckpointAdapter implements CheckpointAdapter {
     private checkpoints = new Map<string, WorkflowCheckpoint>();
 
     async save(checkpoint: WorkflowCheckpoint): Promise<void> {
-        this.checkpoints.set(checkpoint.id, {
-            ...normalizeCheckpoint(checkpoint),
-        });
+        this.checkpoints.set(checkpoint.id, structuredClone(normalizeCheckpoint(checkpoint)));
     }
 
     async load(checkpointId: string): Promise<WorkflowCheckpoint | null> {
         const cp = this.checkpoints.get(checkpointId);
-        return cp ? normalizeCheckpoint(cp) : null;
+        return cp ? structuredClone(cp) : null;
     }
 
     async delete(checkpointId: string): Promise<void> {
@@ -110,7 +114,7 @@ export class InMemoryCheckpointAdapter implements CheckpointAdapter {
         status?: WorkflowCheckpoint['status'];
     }): Promise<WorkflowCheckpoint[]> {
         const all = Array.from(this.checkpoints.values());
-        return all.filter((cp) => {
+        const matches = all.filter((cp) => {
             if (filters?.sessionId && cp.sessionId !== filters.sessionId) {
                 return false;
             }
@@ -122,6 +126,7 @@ export class InMemoryCheckpointAdapter implements CheckpointAdapter {
             }
             return true;
         });
+        return structuredClone(matches);
     }
 }
 
@@ -139,12 +144,15 @@ export function checkpointToResumeFrom(
             checkpoint.lastActiveNodeId ||
             '',
         nodeOutputs: { ...checkpoint.nodeOutputs },
+        nodeValues: checkpoint.nodeValues ? { ...checkpoint.nodeValues } : undefined,
+        pendingNodes: checkpoint.pendingNodes?.slice(),
         executionOrder: [...checkpoint.executionOrder],
         lastActiveNodeId: checkpoint.lastActiveNodeId,
         sessionMessages: [...checkpoint.sessionMessages],
         resumeInput: checkpoint.resumeInput,
         pendingHITLRequestId: checkpoint.pendingHITLRequestId,
         pendingHITLResponse: hitlResponse,
+        pendingReview: checkpoint.pendingReview,
     };
 }
 

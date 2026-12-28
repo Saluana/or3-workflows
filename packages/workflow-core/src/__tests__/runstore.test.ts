@@ -135,6 +135,31 @@ describe('time travel (R7.AC6)', () => {
         expect(authorized.safe).toBe(true);
     });
 
+    it.each(['native', 'bridge'])(
+        'keeps the original snapshot isolated when editing a %s fork',
+        async (kind) => {
+            const store = kind === 'native'
+                ? new InMemoryRunStore()
+                : new CheckpointRunStoreAdapter(new InMemoryCheckpointAdapter());
+            const original = snapshot('source', 0);
+            original.transcript.push({ role: 'user', content: 'original' });
+            await store.saveSnapshot(original, 0);
+            const fork = await forkRun(store, 'source', 'fork');
+            fork.snapshot!.transcript[0]!.content = 'edited';
+            expect((await store.load('source')).snapshot?.transcript[0]?.content)
+                .toBe('original');
+            original.transcript[0]!.content = 'changed after save';
+
+            for (const id of ['source', 'fork']) {
+                const saved = (await store.load(id)).snapshot!;
+                expect(saved.transcript[0]!.content).toBe('original');
+                saved.transcript[0]!.content = 'changed after load';
+                expect((await store.load(id)).snapshot?.transcript[0]?.content)
+                    .toBe('original');
+            }
+        }
+    );
+
     it('forks a run into a new id', async () => {
         const store = new InMemoryRunStore();
         await store.saveSnapshot(snapshot('r', 0), 0);

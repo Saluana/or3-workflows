@@ -953,11 +953,15 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
             // BFS execution through the graph
             const startNodeId = resumeFrom?.startNodeId ?? startNode.id;
-            const queue: string[] =
-                resumeFrom?.pendingNodes && resumeFrom.pendingNodes.length > 0
-                    ? [...resumeFrom.pendingNodes]
-                    : [startNodeId];
-            const rootNodeId = startNodeId;
+            // An explicit empty queue represents a finished wave. Only legacy
+            // snapshots without a queue fall back to a single start node.
+            const queue = resumeFrom?.pendingNodes
+                ? [...resumeFrom.pendingNodes]
+                : [startNodeId];
+            if (queue.length === 0) finalNodeId ??= lastActiveNodeId;
+            // For a restored multi-node wave the first item may be a deferred
+            // join. Only a single explicit restart target may bypass parents.
+            const rootNodeId = queue.length === 1 ? startNodeId : startNode.id;
             const executed = new Set<string>(
                 resumeFrom ? Object.keys(resumeFrom.nodeOutputs || {}) : []
             );
@@ -1122,7 +1126,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
 
                 // Execute all ready nodes concurrently
                 const scheduledThisWave = [...readyNodes];
-                activeWaveNodeIds = scheduledThisWave;
+                // A pause must replay uncommitted work, including waiting joins.
+                activeWaveNodeIds = [...scheduledThisWave, ...deferredNodes];
                 const waveAbortController = new AbortController();
                 const abortWaveFromParent = () => {
                     waveAbortController.abort(
@@ -1226,11 +1231,15 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     }
                 }
 
+                const autoCheckpoint =
+                    this.options.autoCheckpoint && this.options.checkpointAdapter;
+                const pendingUnique =
+                    autoCheckpoint || persistWaves
+                        ? [...new Set(queue.filter((id) => !executed.has(id)))]
+                        : [];
+
                 // Optional auto-checkpoint after each successful wave
-                if (
-                    this.options.autoCheckpoint &&
-                    this.options.checkpointAdapter
-                ) {
+                if (autoCheckpoint) {
                     const autoCp: WorkflowCheckpoint = {
                         id: createCheckpointId(),
                         schemaVersion: CHECKPOINT_SCHEMA_VERSION,
@@ -1238,14 +1247,16 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                         sessionId: context.session.id,
                         createdAt: Date.now(),
                         status: 'running',
+                        nodeValues: { ...nodeValues },
                         nodeOutputs: { ...nodeOutputs },
                         executionOrder: [...executionOrder],
                         lastActiveNodeId,
                         sessionMessages: [...context.session.messages],
                         resumeInput: finalOutput,
-                        startNodeId: lastActiveNodeId,
+                        startNodeId: pendingUnique[0],
+                        pendingNodes: [...pendingUnique],
                     };
-                    await this.options.checkpointAdapter.save(autoCp);
+                    await autoCheckpoint.save(autoCp);
                     this.activeV2Emitter?.(
                         {
                             type: 'checkpoint',
@@ -1260,13 +1271,6 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                 // Durable RunStore wave snapshot (R7.AC1, R7.AC2): pending,
                 // scheduled, completed, transcript, and nested path.
                 if (persistWaves && runStore && runId) {
-                    const pendingUnique: string[] = [];
-                    const pendingSeen = new Set<string>();
-                    for (const id of queue) {
-                        if (executed.has(id) || pendingSeen.has(id)) continue;
-                        pendingSeen.add(id);
-                        pendingUnique.push(id);
-                    }
                     await persistWaveBoundary(runStore, {
                         runId,
                         status: 'running',
@@ -1384,21 +1388,20 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     sessionId: this.options.sessionId || 'anonymous',
                     createdAt: Date.now(),
                     status: 'paused',
+                    nodeValues: { ...nodeValues },
                     nodeOutputs: { ...nodeOutputs },
                     executionOrder: [...executionOrder],
                     lastActiveNodeId,
                     sessionMessages: [...sessionMessages],
                     resumeInput: finalOutput,
-                    startNodeId: lastActiveNodeId,
+                    startNodeId: activeWaveNodeIds[0],
+                    pendingNodes: [...activeWaveNodeIds],
                     pauseReason: 'budget',
                 };
                 if (this.options.checkpointAdapter) {
                     await this.options.checkpointAdapter.save(budgetCheckpoint);
                 }
-                await persistRunStatus(
-                    'paused',
-                    lastActiveNodeId ? [lastActiveNodeId] : []
-                );
+                await persistRunStatus('paused', activeWaveNodeIds);
                 const budgetResult = this.buildExecutionResult(
                     false,
                     finalOutput,
@@ -2689,6 +2692,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         };
 
         const hitlSnapshot = () => ({
+            nodeValues: { ...context.values },
             nodeOutputs: { ...context.outputs },
             executionOrder: [...context.nodeChain],
             lastActiveNodeId: node.id,
@@ -2770,14 +2774,19 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             }
 
             case 'review': {
-                // Execute first, then pause for review
-                const result = await this.executeNodeInternal(
-                    node.id,
-                    context,
-                    graph,
-                    edges,
-                    callbacks
-                );
+                // A durable review has already run the model. Resume the exact
+                // output and route the reviewer saw instead of generating again.
+                const resume = this.options.resumeFrom;
+                const result =
+                    resume?.startNodeId === node.id && resume.pendingReview &&
+                    resume.nodeOutputs[node.id] !== undefined
+                        ? {
+                              ...resume.pendingReview,
+                              output: resume.nodeOutputs[node.id]!,
+                          }
+                        : await this.executeNodeInternal(
+                              node.id, context, graph, edges, callbacks
+                          );
 
                 const request = this.createHITLRequest(
                     node,
@@ -2786,11 +2795,16 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
                     workflowName,
                     result.output
                 );
-                const response = await this.waitForHITL(
-                    request,
-                    hitlConfig,
-                    hitlSnapshot()
-                );
+                const snapshot = hitlSnapshot();
+                const response = await this.waitForHITL(request, hitlConfig, {
+                    ...snapshot,
+                    // The wave commits this node once the review is resolved.
+                    executionOrder: snapshot.executionOrder.filter((id) => id !== node.id),
+                    pendingReview: {
+                        nextNodes: [...result.nextNodes],
+                        value: result.value,
+                    },
+                });
 
                 if (response.action === 'reject') {
                     // Route to rejection branch or re-execute
@@ -2917,6 +2931,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
         request: HITLRequest,
         config: HITLConfig,
         snapshot: {
+            pendingReview?: WorkflowCheckpoint['pendingReview'];
+            nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
             lastActiveNodeId?: string;
@@ -3052,6 +3068,8 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
     private async persistHITLCheckpoint(
         request: HITLRequest,
         snapshot: {
+            pendingReview?: WorkflowCheckpoint['pendingReview'];
+            nodeValues: InternalExecutionContext['values'];
             nodeOutputs: Record<string, string>;
             executionOrder: string[];
             lastActiveNodeId?: string;
@@ -3070,6 +3088,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             createdAt: Date.now(),
             status: 'paused',
             nodeOutputs: { ...snapshot.nodeOutputs },
+            nodeValues: { ...snapshot.nodeValues },
             executionOrder: [...snapshot.executionOrder],
             lastActiveNodeId: snapshot.lastActiveNodeId,
             sessionMessages: [...snapshot.sessionMessages],
@@ -3077,6 +3096,7 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             startNodeId: snapshot.startNodeId,
             pauseReason: 'hitl',
             pendingHITLRequestId: request.id,
+            pendingReview: snapshot.pendingReview,
             hitlMode: request.mode,
             hitlNodeId: request.nodeId,
         };
@@ -3108,8 +3128,22 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             this.options.maxIterations ??
             graph.nodeMap.size * MAX_ITERATIONS_MULTIPLIER;
 
+        // Skipped paths satisfy join dependencies, but cannot schedule work.
+        // A join already queued by a live path must remain runnable.
+        const skip = (id: string): void => {
+            if (executed.has(id) || queue.includes(id)) return;
+            if (graph.parents[id]?.some((parent) => !executed.has(parent))) return;
+            executed.add(id);
+            for (const child of graph.children[id] ?? []) skip(child.nodeId);
+        };
+
         while (queue.length > 0) {
-            const currentId = queue.shift()!;
+            // An uneven branch can place its join ahead of a prerequisite.
+            // Only try dependency recovery when no queued node can run.
+            const ready = queue.findIndex((id) =>
+                (graph.parents[id] ?? []).every((parent) => executed.has(parent))
+            );
+            const currentId = queue.splice(Math.max(0, ready), 1)[0]!;
 
             // Check for cancellation
             if (this.abortController?.signal.aborted) {
@@ -3170,13 +3204,15 @@ export class OpenRouterExecutionAdapter implements ExecutionAdapter {
             nextNodes = result.nextNodes;
 
             for (const nextId of result.nextNodes) {
-                if (!executed.has(nextId)) {
+                if (!executed.has(nextId) && !queue.includes(nextId)) {
                     queue.push(nextId);
                 }
             }
 
-            if (result.nextNodes.length === 0) {
-                break;
+            if (graph.nodeMap.get(currentId)?.type !== 'whileLoop') {
+                for (const child of graph.children[currentId] ?? []) {
+                    if (!nextNodes.includes(child.nodeId)) skip(child.nodeId);
+                }
             }
         }
 
